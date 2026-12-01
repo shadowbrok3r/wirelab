@@ -60,14 +60,17 @@ fn welder_leads_sit_in_the_build_holes() {
     let got: BTreeMap<String, String> =
         s.seats.iter().filter_map(|x| Some((label_of(&c, &x.ep)?, x.hole_name.clone()))).collect();
     let want = [
-        ("5V", "H5"),
-        ("GND1", "H6"),
-        ("3V3", "H7"),
-        ("GPIO1", "H9"),
-        ("GPIO5", "H13"),
-        ("GPIO16", "C5"),
-        ("GPIO19", "C11"),
-        ("GPIO9", "C13"),
+        ("5V", "C15"),
+        ("GND1", "C14"),
+        ("3V3", "C13"),
+        ("GPIO1", "C11"),
+        ("GPIO3", "C9"),
+        ("GPIO5", "C7"),
+        ("GPIO16", "H15"),
+        ("GPIO20", "H10"),
+        ("GPIO19", "H9"),
+        ("GPIO18", "H8"),
+        ("GPIO9", "H7"),
         ("R1.a", "D4"),
         ("R1.b", "D8"),
         ("R2.a", "E8"),
@@ -80,10 +83,10 @@ fn welder_leads_sit_in_the_build_holes() {
         ("C1.neg", "C25"),
         ("C2.pos", "C28"),
         ("C2.neg", "C30"),
-        ("R5.a", "I15"),
-        ("R5.b", "I9"),
-        ("D1.anode", "J9"),
-        ("D1.cathode", "J7"),
+        ("R5.a", "B3"),
+        ("R5.b", "B11"),
+        ("D1.anode", "A11"),
+        ("D1.cathode", "A13"),
     ];
     for (lead, hole) in want {
         assert_eq!(got.get(lead).map(String::as_str), Some(hole), "{lead}");
@@ -122,22 +125,24 @@ fn welder_controls_land_in_the_spec_holes() {
             .collect()
     };
     let want = [
-        ("K1.signal", esp, "A11"),
-        ("K1.vcc", esp, "J5"),
-        ("K1.gnd", esp, "I6"),
-        ("K2.signal", esp, "A12"),
-        ("K2.vcc", esp, "I5"),
-        ("K2.gnd", hv, "-A13"),
-        ("K2.common", hv, "+A27"),
-        ("R6.b", hv, "-A27"),
-        ("S2.a", esp, "A10"),
-        ("S2.b", hv, "-A14"),
-        ("R8.a", esp, "J11"),
+        ("K1.signal", esp, "J9"),
+        ("K1.vcc", esp, "A15"),
+        ("K1.gnd", esp, "A14"),
+        ("K2.signal", esp, "J8"),
+        ("K2.vcc", esp, "B15"),
+        ("K2.gnd", hv, "-A11"),
+        ("K2.common", hv, "+A4"),
+        ("R6.b", hv, "-A9"),
+        ("S2.a", esp, "J10"),
+        ("S2.b", hv, "-A27"),
+        ("R8.a", esp, "A9"),
+        ("U1.vout_pos", hv, "+A26"),
+        ("U1.vout_neg", hv, "-A28"),
     ];
     for (lead, bb, hole) in want {
         assert_eq!(landing(lead), vec![(bb, hole.to_string())], "{lead}");
     }
-    assert_eq!(c.display_rotation, 180, "the picture reads upright with the board USB-up");
+    assert_eq!((c.board_rotation, c.display_rotation), (0, 0), "USB-C toward row 15, picture upright");
 }
 
 #[test]
@@ -169,8 +174,8 @@ fn welder_build_charges_reads_the_tap_and_dumps() {
     let mv = f64::from(out.analog_mv[&1]);
     assert!((mv - v * 1000.0 * 2.0 / 302.0).abs() < 5.0, "ADC sees {mv} mV at {v} V");
     let arm = f64::from(out.analog_mv[&3]);
-    assert!((arm - 12_000.0 * 10.0 / 57.0).abs() < 20.0, "ARM sense in J11 reads {arm} mV");
-    // K2 released: R6 between +A27 and -A27 drains the bank under 5 V within a second.
+    assert!((arm - 12_000.0 * 10.0 / 57.0).abs() < 20.0, "ARM sense in A9 reads {arm} mV");
+    // K2 released: R6 between +A4 and -A9 drains the bank under 5 V within a second.
     bank.get_mut(18).unwrap().out_high = false;
     for _ in 0..100 {
         step(&c, board, &lib, &nl, &bank, &mut st, 0.01);

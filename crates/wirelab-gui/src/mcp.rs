@@ -49,6 +49,7 @@ pub enum Cmd {
     SetProp { comp: String, key: String, value: Option<f64> },
     ReadLive,
     OpenExample { name: String },
+    SetView { center: [f32; 2], zoom: f32 },
     GetFlow,
     SetFlow { nodes: Value, wires: Value },
     /// Full project snapshot + the board profiles / component defs it uses,
@@ -569,6 +570,14 @@ fn as_f32(v: &Value) -> Option<f32> {
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct SetViewArgs {
+    /// Canvas point to centre on, in millimetres.
+    pub center: [f32; 2],
+    /// Zoom in percent as shown in the schematic toolbar, e.g. 300.
+    pub zoom: f32,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 pub struct OpenExampleArgs {
     /// Substring of the example name, e.g. "reaction" or "night".
     pub name: String,
@@ -724,6 +733,11 @@ impl WirelabTools {
     #[tool(description = "Open one of the shipped example projects by name substring.")]
     async fn open_example(&self, Parameters(a): Parameters<OpenExampleArgs>) -> String {
         self.ask(Cmd::OpenExample { name: a.name }).await
+    }
+
+    #[tool(description = "Centre the schematic on a canvas point (mm) at a zoom percentage; for close-up screenshots.")]
+    async fn set_view(&self, Parameters(a): Parameters<SetViewArgs>) -> String {
+        self.ask(Cmd::SetView { center: a.center, zoom: a.zoom }).await
     }
 
     #[tool(description = "The Rhai scripting reference: callbacks, component verbs, pin/rgb/timer APIs and language notes.")]
@@ -1367,6 +1381,14 @@ impl WireLabApp {
                     "warnings": out.as_ref().map(|o| o.warnings.clone()),
                     "console_tail": self.console.iter().rev().take(12).rev().collect::<Vec<_>>(),
                 }))
+            }
+            Cmd::SetView { center, zoom } => {
+                let zoom = (zoom / 100.0).clamp(0.25, 8.0);
+                let rect = self.canvas.view_rect;
+                self.canvas.fit_pending = false;
+                self.canvas.zoom = zoom;
+                self.canvas.offset = rect.center() - rect.min - egui::vec2(center[0], center[1]) * zoom * 4.0;
+                Ok(json!({ "zoom_percent": zoom * 100.0, "center": center }))
             }
             Cmd::OpenExample { name } => {
                 let needle = name.to_lowercase();

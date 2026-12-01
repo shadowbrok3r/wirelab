@@ -736,7 +736,7 @@ mod tests {
         );
     }
 
-    /// Example 21 on the simulator: boot latch, arm, charge, weld and hold-off, DUMP drain and latch, 310 V cutoff.
+    /// Example 21 on the simulator: boot latch, DUMP set-point steps, arm, charge, weld and hold-off, DUMP drain and latch, 310 V cutoff.
     #[test]
     fn cd_welder_arms_charges_dumps_and_cuts_off() {
         use wirelab_core::component::VisualState;
@@ -774,6 +774,13 @@ mod tests {
         c.components.get_mut(&s1).unwrap().state = CompState::Toggle { on: false };
         state_rev += 1;
         run(&mut live, &c, state_rev, 100, &mut log);
+        // DUMP flipped twice with ARM off: 150 -> 200 -> 250 V.
+        for on in [true, false] {
+            c.components.get_mut(&s2).unwrap().state = CompState::Toggle { on };
+            state_rev += 1;
+            run(&mut live, &c, state_rev, 100, &mut log);
+        }
+        assert_eq!(count(&log, "set point 250.0 V"), 1, "{log:?}");
         c.components.get_mut(&s1).unwrap().state = CompState::Toggle { on: true };
         state_rev += 1;
         run(&mut live, &c, state_rev, 2600, &mut log);
@@ -782,7 +789,7 @@ mod tests {
         }
         assert!(count(&log, "CHARGE -> READY") >= 1, "{log:?}");
         let v = bank(&live);
-        assert!((228.0..=252.0).contains(&v), "bank settles near the 240 V set point, got {v}");
+        assert!((234.0..=262.0).contains(&v), "bank settles near the 250 V set point, got {v}");
         assert_eq!(vis(&live, k1), Some(VisualState::RelayClosed(false)), "K1 open while READY");
         assert_eq!(vis(&live, k2), Some(VisualState::RelayClosed(true)), "K2 holds the dump open");
 
@@ -804,13 +811,10 @@ mod tests {
         assert!(log.iter().any(|l| l.contains("HOLD -> CHARGE")), "{log:?}");
         assert!(bank(&live) > 220.0, "recharged after the hold-off, got {}", bank(&live));
 
-        // DUMP: K1 opens, K2 releases, R6 drains the bank, and the latch keeps it SAFE with ARM on.
-        c.components.get_mut(&s2).unwrap().state = CompState::Button { pressed: true };
+        // DUMP flipped with ARM on: K1 opens, K2 releases, R6 drains the bank, and the latch keeps it SAFE.
+        c.components.get_mut(&s2).unwrap().state = CompState::Toggle { on: true };
         state_rev += 1;
-        run(&mut live, &c, state_rev, 150, &mut log);
-        c.components.get_mut(&s2).unwrap().state = CompState::Button { pressed: false };
-        state_rev += 1;
-        run(&mut live, &c, state_rev, 1400, &mut log);
+        run(&mut live, &c, state_rev, 1550, &mut log);
         assert!(count(&log, "DUMP pressed") == 1 && count(&log, "DUMPING -> SAFE") == 1, "{log:?}");
         assert!(bank(&live) < 5.0, "bank drained through R6, got {}", bank(&live));
         assert_eq!(vis(&live, k2), Some(VisualState::RelayClosed(false)), "K2 released");

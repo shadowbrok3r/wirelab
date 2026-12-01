@@ -651,9 +651,12 @@ pub fn draw_component(
                 Align2::CENTER_BOTTOM
             };
             let off = out * gap;
-            // Bus-heavy modules (SPI displays, readers) label by pin id.
+            // Multi-pin modules label by the pin's silkscreen name, without its parenthesised note.
             let label = if def.terminals.len() > 3 {
-                t.id.to_uppercase()
+                match t.name.split(" (").next().map(str::trim) {
+                    Some(n) if !n.is_empty() => n.to_string(),
+                    _ => t.id.to_uppercase(),
+                }
             } else {
                 terminal_short_label(t.role).to_string()
             };

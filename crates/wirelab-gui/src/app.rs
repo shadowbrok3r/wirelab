@@ -240,13 +240,16 @@ fn find_assets_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("WIRELAB_ASSETS") {
         return PathBuf::from(dir);
     }
-    let candidates = [
-        PathBuf::from("assets"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
-    ];
-    for c in candidates {
-        if c.join("boards").exists() {
-            return c;
+    // Debug builds read the source tree; release builds only their own embedded copy.
+    if cfg!(debug_assertions) {
+        let candidates = [
+            PathBuf::from("assets"),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+        ];
+        for c in candidates {
+            if c.join("boards").exists() {
+                return c;
+            }
         }
     }
     std::env::var_os("XDG_DATA_HOME")
@@ -256,11 +259,33 @@ fn find_assets_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("assets"))
 }
 
-/// Unpacks the built-in assets under `base/wirelab`, once per version.
+/// FNV-1a over every embedded path and file body.
+fn embedded_assets_hash() -> u64 {
+    fn walk(dir: &include_dir::Dir<'static>, h: &mut u64) {
+        let mut eat = |bytes: &[u8]| {
+            for &b in bytes {
+                *h = (*h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        for f in dir.files() {
+            eat(f.path().to_string_lossy().as_bytes());
+            eat(f.contents());
+        }
+        for d in dir.dirs() {
+            walk(d, h);
+        }
+    }
+    let mut h = 0xcbf2_9ce4_8422_2325;
+    walk(&EMBEDDED_ASSETS, &mut h);
+    h
+}
+
+/// Unpacks the built-in assets under `base/wirelab`, once per version and content.
 fn unpack_embedded_assets(base: &std::path::Path) -> Option<PathBuf> {
-    let dir = base.join("wirelab").join(format!("assets-{}", env!("CARGO_PKG_VERSION")));
+    let tag = format!("{}-{:016x}", env!("CARGO_PKG_VERSION"), embedded_assets_hash());
+    let dir = base.join("wirelab").join(format!("assets-{tag}"));
     if !dir.join("boards").exists() {
-        let stage = base.join("wirelab").join(format!("assets-{}.part", env!("CARGO_PKG_VERSION")));
+        let stage = base.join("wirelab").join(format!("assets-{tag}.part"));
         let _ = std::fs::remove_dir_all(&stage);
         std::fs::create_dir_all(&stage).ok()?;
         EMBEDDED_ASSETS.extract(&stage).ok()?;

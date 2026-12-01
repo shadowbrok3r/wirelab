@@ -313,18 +313,20 @@ fn firmware_model_arms_dumps_latches_and_faults() {
     assert!(t_k1 - t_k2 >= 60, "K1 closed {} ms after K2", t_k1 - t_k2);
     assert!(f.count("SAFE -> ARMING") == 1 && f.count("ARMING -> CHARGE") == 1, "{:#?}", f.logs);
 
-    // A 600 V/s charge stops just under the 240 V set point; K2 keeps holding.
+    // A 600 V/s charge stops just under the 150 V set point; K2 keeps holding.
     f.run_until(1000, 600.0, |f| !f.k1_on);
     assert!(f.count("CHARGE -> READY") == 1 && f.k2_on, "{:#?}", f.logs);
-    assert!((225.0..240.0).contains(&f.bank_v), "READY at {} V", f.bank_v);
+    assert!((135.0..150.0).contains(&f.bank_v), "READY at {} V", f.bank_v);
+    f.run(1000, 600.0);
+    assert_eq!(f.count("FAULT"), 0, "READY with K1 open is no stuck relay: {:#?}", f.logs);
 
-    // DUMP: disarm, K2 releases ~20 ms later, SAFE once the bank stays under 5 V for 200 ms.
+    // DUMP flipped with ARM on: disarm, K2 releases ~20 ms later, SAFE once the bank stays under 5 V for 200 ms.
     f.pin(20, false);
     let t_dump = f.run_until(20, 0.0, |f| f.count("READY -> DUMPING") == 1);
     let t_rel = f.run_until(100, 0.0, |f| !f.k2_on);
     assert!((20..=30).contains(&(t_rel - t_dump)), "K2 released {} ms after the disarm", t_rel - t_dump);
-    f.pin(20, true);
     f.run_until(2000, 0.0, |f| f.count("DUMPING -> SAFE") == 1);
+    assert_eq!(f.count("set point"), 0, "a press with ARM on does not step the set point");
     assert!(f.bank_v < 5.0, "SAFE at {} V", f.bank_v);
 
     // The DUMP latch holds it disarmed with the switch still on, until the switch is cycled.
@@ -361,11 +363,13 @@ fn firmware_model_arms_dumps_latches_and_faults() {
     f.pin(9, false);
     f.run_until(1200, 0.0, |f| f.count("fault cleared") == 2);
     f.pin(9, true);
+    f.run(20, 0.0);
     assert_eq!(f.count("set point"), 0, "a long press does not step the set point");
     f.pin(9, false);
     f.run(100, 0.0);
     f.pin(9, true);
-    assert_eq!(f.count("set point 280.0 V"), 1, "{:#?}", f.logs);
+    f.run(20, 0.0);
+    assert_eq!(f.count("set point 200.0 V"), 1, "{:#?}", f.logs);
 }
 
 #[test]
@@ -380,27 +384,29 @@ fn firmware_model_latches_follow_the_arm_switch_level() {
     f.supply_v = 12.0;
     f.run_until(200, 0.0, |f| f.k1_on);
 
-    // DUMP pressed and released with ARM off: the next ARM ON arms.
+    // DUMP flipped twice with ARM off steps the set point twice and does not latch: the next ARM ON arms.
     f.supply_v = 0.0;
     f.run_until(2000, 0.0, |f| f.count("DUMPING -> SAFE") == 1);
     f.pin(20, false);
     f.run(50, 0.0);
+    f.pin(20, false);
+    f.run(50, 0.0);
+    assert_eq!(f.count("set point"), 1, "a repeated level is not a press: {:#?}", f.logs);
     f.pin(20, true);
     f.run(100, 0.0);
+    assert_eq!(f.count("set point 250.0 V"), 1, "{:#?}", f.logs);
+    assert_eq!(f.count("DUMP pressed"), 0);
     f.supply_v = 12.0;
     f.run_until(300, 0.0, |f| f.k1_on);
     assert_eq!(f.count("SAFE -> ARMING"), 2, "{:#?}", f.logs);
 
-    // A held DUMP keeps it disarmed through an ARM cycle; released with ARM on it stays latched.
+    // DUMP flipped with ARM on latches; flipping it back is another press and it stays latched.
     f.pin(20, false);
     f.run_until(2000, 0.0, |f| f.count("DUMPING -> SAFE") == 2);
-    f.supply_v = 0.0;
-    f.run(100, 0.0);
-    f.supply_v = 12.0;
-    f.run(300, 0.0);
     f.pin(20, true);
     f.run(300, 0.0);
-    assert!(!f.k2_on && f.count("SAFE -> ARMING") == 2, "armed after a held DUMP: {:#?}", f.logs);
+    assert_eq!(f.count("DUMP pressed"), 2, "{:#?}", f.logs);
+    assert!(!f.k2_on && f.count("SAFE -> ARMING") == 2, "armed after a DUMP press: {:#?}", f.logs);
     f.supply_v = 0.0;
     f.run(100, 0.0);
     f.supply_v = 12.0;
@@ -427,7 +433,7 @@ fn firmware_model_latches_follow_the_arm_switch_level() {
 
 #[test]
 fn firmware_model_stop_lands_at_the_set_point_after_the_relay_release() {
-    // Still rising through K1's 10 ms release, the bank lands within one sample step under 237 V.
+    // Still rising through K1's 10 ms release, the bank lands within one sample step under 146 V.
     for rate in [300.0, 600.0, 1000.0] {
         let mut f = Firmware::boot();
         f.run(1100, 0.0);
@@ -436,7 +442,7 @@ fn firmware_model_stop_lands_at_the_set_point_after_the_relay_release() {
         f.run_until(2000, rate, |f| !f.k1_on);
         assert!(f.count("CHARGE -> READY") == 1, "{:#?}", f.logs);
         let landed = f.bank_v + rate * 0.010;
-        assert!((237.0 - rate * 0.01 - 0.5..=237.5).contains(&landed), "{rate} V/s: lands at {landed} V");
+        assert!((146.0 - rate * 0.01 - 0.5..=146.5).contains(&landed), "{rate} V/s: lands at {landed} V");
     }
 }
 
@@ -459,4 +465,20 @@ fn firmware_model_boot_window_counts_an_early_arm_as_on_at_boot() {
     f.supply_v = 12.0;
     let t = f.run_until(300, 0.0, |f| f.k1_on);
     assert!(t <= 1000 + 1100 + 120, "K1 closed {} ms after ARM on", t - 2100);
+}
+
+#[test]
+fn firmware_model_trips_relay_stuck_when_the_bank_rises_with_k1_open() {
+    // K1 open in SAFE while the bank climbs 100 V/s, as with welded K1 contacts: RELAY STUCK within one window.
+    let mut f = Firmware::boot();
+    f.run(1500, 0.0);
+    f.hold = true;
+    let t0 = f.now;
+    while f.count("FAULT: RELAY STUCK") == 0 {
+        assert!(f.now - t0 < 600, "no RELAY STUCK by {} V: {:#?}", f.bank_v, f.logs);
+        f.bank_v += 1.0;
+        f.tick(0.0);
+    }
+    assert!(!f.k1_on && !f.k2_on);
+    assert_eq!(f.count("DUMP STALLED"), 0);
 }

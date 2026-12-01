@@ -4,7 +4,7 @@
   "board_id": "esp32-c6-lcd-147",
   "board_pos": [
    59.84,
-   -40.52
+   -28.87
   ],
   "components": {
    "1": {
@@ -145,13 +145,13 @@
     "id": 10,
     "def_id": "resistor-10k",
     "pos": [
-     81.43,
-     -11.43
+     58.57,
+     -24.13
     ],
-    "rotation": 270,
+    "rotation": 90,
     "label": "R5",
     "props": {
-     "span": 6.0
+     "span": 8.0
     },
     "state": {
      "kind": "none"
@@ -161,10 +161,10 @@
     "id": 11,
     "def_id": "diode-1n4148",
     "pos": [
-     83.97,
-     -21.59
+     56.03,
+     -11.43
     ],
-    "rotation": 270,
+    "rotation": 90,
     "label": "D1",
     "props": {
      "span": 2.0
@@ -215,7 +215,7 @@
     "state": {
      "kind": "none"
     },
-    "script": "// CD pulse-arc welder firmware model, controls rev B: bank on GPIO1, ARM switch on GPIO3, DUMP button on GPIO20.\n// K1 (GPIO19) feeds the charger; K2 (GPIO18) keeps the dump resistor R6 off the bank only while energized.\n\nfn fmt1(x) {\n    let neg = x < 0.0;\n    let t = (x.abs() * 10.0).round().to_int();\n    let s = `${t / 10}.${t % 10}`;\n    if neg { \"-\" + s } else { s }\n}\n\nfn maxf(a, b) { if a > b { a } else { b } }\n\n// Two-point calibration: ADC millivolts -> bank volts, both points read off a meter.\nfn bank_volts(mv, k) {\n    k.v_lo + (mv - k.mv_lo) * (k.v_hi - k.v_lo) / (k.mv_hi - k.mv_lo)\n}\n\nfn state_color(st) {\n    switch st {\n        \"SAFE\" => [40, 60, 140],\n        \"ARMING\" => [150, 110, 0],\n        \"CHARGE\" => [200, 130, 0],\n        \"READY\" => [0, 150, 70],\n        \"HOLD\" => [0, 110, 170],\n        \"DUMPING\" => [130, 40, 150],\n        _ => [200, 0, 0]\n    }\n}\n\nfn hint(st, fault, arm_on, latched) {\n    switch st {\n        \"SAFE\" => {\n            if latched && arm_on { \"ARM off, then on\" } else if arm_on { \"arming...\" } else { \"switch ARM on\" }\n        },\n        \"ARMING\" => \"opening dump\",\n        \"CHARGE\" => \"charging bank...\",\n        \"READY\" => \"touch pen to work\",\n        \"HOLD\" => \"welded - lift pen\",\n        \"DUMPING\" => \"dumping bank...\",\n        \"FAULT\" => {\n            if fault == \"DUMP STALLED\" { \"switch ARM off\" } else { fault }\n        },\n        _ => \"\"\n    }\n}\n\n// States in which the charger may run and K2 holds the dump open.\nfn is_armed_state(st) {\n    st == \"ARMING\" || st == \"CHARGE\" || st == \"READY\" || st == \"HOLD\"\n}\n\nfn paint_header(st) {\n    let c = state_color(st);\n    lcd_rect(0, 0, 128, 18, c[0], c[1], c[2]);\n    lcd_text(4, 5, \"CD WELDER\", 255, 255, 255);\n    lcd_text(124 - st.len * 6, 5, st, 255, 255, 255);\n}\n\nfn paint_footer(text) {\n    lcd_rect(0, 112, 128, 16, 16, 18, 30);\n    lcd_text(4, 115, text, 225, 225, 235);\n}\n\nfn paint_line(y, text, r, g, b) {\n    lcd_rect(0, y - 2, 128, 13, 6, 8, 16);\n    lcd_text(4, y, text, r, g, b);\n}\n\nfn paint_bar(v, set, full) {\n    let w = (v / full * 120.0).to_int();\n    if w < 0 { w = 0; }\n    if w > 120 { w = 120; }\n    lcd_rect(4, 74, 120, 8, 30, 34, 48);\n    if w > 0 {\n        if v >= set - 4.0 { lcd_rect(4, 74, w, 8, 60, 220, 110); } else { lcd_rect(4, 74, w, 8, 240, 160, 40); }\n    }\n    let s = (set / full * 120.0).to_int();\n    lcd_rect(4 + s, 71, 2, 14, 255, 255, 255);\n}\n\nfn on_start() {\n    this.k = #{\n        adc_pin: 1,          // bank sense: R1-R4 tap through R5 (ADC1 ch1)\n        arm_pin: 3,          // ARM switch sense: R7 47 k / R8 10 k from S1's output (ADC1 ch3)\n        dump_pin: 20,        // DUMP button S2 to GND, internal pull-up\n        boot_pin: 9,         // on-board BOOT: short press steps the set point, 1 s hold clears a fault (no arming)\n        mv_lo: 0.0,          // calibration point 1: ADC mV ...\n        v_lo: 0.0,           // ... and the meter's bank volts\n        mv_hi: 1986.8,       // calibration point 2 (ideal 2/302 divider at 300 V)\n        v_hi: 300.0,\n        arm_ratio: 5.7,      // supply volts per ADC volt (57/10)\n        arm_on_v: 8.0,       // ARM switch reads ON above this supply ...\n        arm_off_v: 6.0,      // ... and OFF below this\n        presets: [120.0, 180.0, 240.0, 280.0],\n        margin_v: 3.0,       // open K1 this far below the set point\n        relay_s: 0.010,      // K1 release time added to the sample interval\n        cutoff_v: 310.0,     // hard cutoff\n        timeout_ms: 30000,   // longest charge\n        weld_drop_v: 20.0,   // a sample-to-sample drop this big is a weld\n        holdoff_ms: 1500,    // K1 stays open after a weld\n        topup_v: 8.0,        // recharge when READY sags this far\n        stuck_ms: 800,       // charging that cannot pass stuck_v: pen on the work or a short\n        stuck_v: 30.0,\n        safe_v: 5.0,         // the bank counts as empty below this ...\n        safe_ms: 200,        // ... for this long\n        k2_delay_ms: 20,     // K2 releases this long after K1 opens\n        settle_ms: 60,       // K2 energized this long before K1 may close\n        stall_half_ms: 1000, // a dump must halve the bank within this ...\n        stall_ms: 3000,      // ... and be under stall_v within this\n        stall_v: 30.0,\n        long_ms: 1000,       // BOOT hold that clears a fault\n        c_f: 0.00019,        // bank capacitance\n        boot_ms: 1000,       // ARM readings this soon after boot do not release the latch\n        full_v: 330.0        // bar-graph full scale (cap rating)\n    };\n    this.st = \"SAFE\";\n    this.t_state = millis();\n    this.t_boot = millis();\n    this.preset = 2;\n    this.set_v = this.k.presets[2];\n    this.v = 0.0;\n    this.t_prev = millis();\n    this.rate = 0.0;         // rise rate in V/s: positive slopes, lightly smoothed\n    this.dt_s = 0.0;         // interval between the last two fresh samples\n    this.inc = 0.0;          // last per-sample rise while charging\n    this.step = 0.0;         // typical per-sample rise near the set point\n    this.welds = 0;\n    this.last_j = 0.0;\n    this.fault = \"\";\n    this.arm_on = false;     // ARM switch state after hysteresis\n    this.latched = true;     // boot, DUMP and fault latch: released while ARM reads OFF\n    this.dump_down = false;  // DUMP held: nothing arms\n    this.fault_ack = false;  // ARM went ON -> OFF during a fault\n    this.dump_req = false;\n    this.k2_on = false;\n    this.t_k2 = 0;\n    this.k2_off_at = -1;     // millis when K2 is due to release, -1 = none\n    this.dump_v0 = 0.0;\n    this.t_dump = millis();\n    this.t_low = -1;         // millis the bank first read empty, -1 = not empty\n    this.boot_down = false;\n    this.boot_long = false;\n    this.t_press = 0;\n    this.hint_shown = \"\";\n    this.v_shown = -999.0;\n    this.s_shown = -999.0;\n    this.t_paint = 0;\n    k1.off();\n    k2.off();\n    pin(this.k.adc_pin).watch_analog(5);\n    pin(this.k.arm_pin).watch_analog(20);\n    pin(this.k.dump_pin).input_pullup();\n    pin(this.k.boot_pin).input_pullup();\n    lcd_init(6, 7, 14, 15, 21);\n    lcd_clear(6, 8, 16);\n    paint_header(\"SAFE\");\n    paint_line(58, `SET   ${fmt1(this.set_v)} V`, 255, 220, 90);\n    paint_line(90, \"WELDS 0\", 200, 200, 210);\n    this.hint_shown = hint(\"SAFE\", \"\", false, false);\n    paint_footer(this.hint_shown);\n    rgb(8, 12, 30);\n    log(\"K1 and K2 released at boot: bank dumping, disarmed. ARM OFF -> ON arms.\");\n}\n\nfn on_tick(dt_ms) {\n    if this.st == () { return; }\n    let k = this.k;\n    let now = millis();\n    let mv = pin(k.adc_pin).millivolts().to_float();\n    let v = bank_volts(mv, k);\n\n    // ARM switch with hysteresis; reading OFF with DUMP up releases the latch.\n    let supply = pin(k.arm_pin).millivolts().to_float() * k.arm_ratio / 1000.0;\n    let was_on = this.arm_on;\n    if !was_on && supply > k.arm_on_v { this.arm_on = true; }\n    if was_on && supply < k.arm_off_v { this.arm_on = false; }\n    if was_on && !this.arm_on && this.st == \"FAULT\" { this.fault_ack = true; }\n    if this.arm_on { this.fault_ack = false; }\n    if !this.arm_on && !this.dump_down && now - this.t_boot >= k.boot_ms { this.latched = false; }\n    if this.arm_on != was_on {\n        let word = if this.arm_on { \"ON\" } else { \"OFF\" };\n        log(`ARM switch ${word} (${fmt1(supply)} V)`);\n    }\n\n    // BOOT held for long_ms requests a fault clear.\n    let clear = false;\n    if this.boot_down && !this.boot_long && now - this.t_press >= k.long_ms {\n        this.boot_long = true;\n        clear = true;\n    }\n\n    // Fresh samples update the rise rate; a big drop between samples is a weld.\n    let weld = false;\n    if v != this.v {\n        let dt = (now - this.t_prev).to_float() / 1000.0;\n        if this.v - v >= k.weld_drop_v {\n            weld = true;\n            this.last_j = 0.5 * k.c_f * (this.v * this.v - v * v);\n        }\n        if dt > 0.0 {\n            let r = maxf((v - this.v) / dt, 0.0);\n            this.rate = if this.rate > 0.0 { 0.5 * (this.rate + r) } else { r };\n            this.dt_s = dt;\n        }\n        this.inc = maxf(v - this.v, 0.0);\n        if this.st == \"CHARGE\" && v > this.set_v * 0.6 && this.inc > 0.0 { this.step = this.inc; }\n        this.v = v;\n        this.t_prev = now;\n    }\n\n    let st = this.st;\n    let next = st;\n    let age = now - this.t_state;\n    let armed = this.arm_on && !this.latched && !this.dump_down;\n    if v > k.cutoff_v && st != \"FAULT\" {\n        next = \"FAULT\";\n        this.fault = \"OVER 310 V\";\n    } else if st == \"FAULT\" {\n        if (this.fault_ack || clear) && v < k.cutoff_v {\n            next = if v >= k.safe_v { \"DUMPING\" } else { \"SAFE\" };\n            this.fault_ack = false;\n            this.latched = true;\n            log(\"fault cleared\");\n        }\n    } else if is_armed_state(st) && (this.dump_req || !armed) {\n        next = \"DUMPING\";\n    } else {\n        switch st {\n            \"SAFE\" => {\n                if v >= k.safe_v {\n                    next = \"DUMPING\";\n                } else if armed {\n                    next = \"ARMING\";\n                }\n            },\n            \"DUMPING\" => {\n                let t = now - this.t_dump;\n                if v < k.safe_v {\n                    if this.t_low < 0 { this.t_low = now; }\n                    if now - this.t_low >= k.safe_ms { next = \"SAFE\"; }\n                } else {\n                    this.t_low = -1;\n                    if (t >= k.stall_half_ms && v > this.dump_v0 * 0.5) || (t >= k.stall_ms && v > k.stall_v) {\n                        next = \"FAULT\";\n                        this.fault = \"DUMP STALLED\";\n                    }\n                }\n            },\n            \"ARMING\" => {\n                if v >= k.safe_v {\n                    next = \"DUMPING\";\n                } else if this.k2_on && now - this.t_k2 >= k.settle_ms {\n                    next = \"CHARGE\";\n                }\n            },\n            \"CHARGE\" => {\n                // Bank volts after the next sample interval plus K1's release time.\n                let predicted = v + this.rate * (k.relay_s + this.dt_s);\n                if weld {\n                    next = \"HOLD\";\n                } else if predicted >= this.set_v - k.margin_v {\n                    next = \"READY\";\n                } else if age > k.timeout_ms {\n                    next = \"FAULT\";\n                    this.fault = \"CHARGE TIMEOUT\";\n                } else if age > k.stuck_ms && v < k.stuck_v {\n                    next = \"FAULT\";\n                    this.fault = \"NO RISE - SHORT?\";\n                }\n            },\n            \"READY\" => {\n                if weld {\n                    next = \"HOLD\";\n                } else if v < this.set_v - maxf(k.topup_v, this.step) {\n                    // Top up only once the bank has sagged by at least one charge step.\n                    next = \"CHARGE\";\n                }\n            },\n            \"HOLD\" => {\n                if age >= k.holdoff_ms { next = \"CHARGE\"; }\n            },\n            _ => {}\n        }\n    }\n    this.dump_req = false;\n\n    if next != st {\n        this.st = next;\n        this.t_state = now;\n        switch next {\n            \"ARMING\" => {\n                k2.on();\n                this.k2_on = true;\n                this.t_k2 = now;\n                this.k2_off_at = -1;\n            },\n            \"CHARGE\" => {\n                // K1 closes only once K2 has held the dump open for settle_ms.\n                if this.k2_on && now - this.t_k2 >= k.settle_ms { k1.on(); } else { k1.off(); }\n                this.rate = 0.0;\n            },\n            \"DUMPING\" => {\n                k1.off();\n                if this.k2_on { this.k2_off_at = now + k.k2_delay_ms; }\n                this.dump_v0 = v;\n                this.t_dump = now;\n                this.t_low = -1;\n            },\n            \"FAULT\" => {\n                k1.off();\n                if this.k2_on { this.k2_off_at = now + k.k2_delay_ms; }\n            },\n            _ => { k1.off(); }\n        }\n        let c = state_color(next);\n        rgb(c[0] / 5, c[1] / 5, c[2] / 5);\n        paint_header(next);\n        if next == \"HOLD\" && weld {\n            this.welds += 1;\n            paint_line(90, `WELDS ${this.welds}  ${fmt1(this.last_j)} J`, 200, 200, 210);\n            log(`weld #${this.welds}: ${fmt1(this.last_j)} J from the bank`);\n        }\n        if next == \"FAULT\" {\n            paint_line(90, this.fault, 255, 90, 90);\n            log(`FAULT: ${this.fault} - K1 open, K2 released`);\n        } else if st == \"FAULT\" {\n            paint_line(90, `WELDS ${this.welds}`, 200, 200, 210);\n            this.fault = \"\";\n        }\n        log(`${st} -> ${next} at ${fmt1(v)} V`);\n    }\n\n    // K2 releases k2_delay_ms after K1 opened.\n    if this.k2_off_at >= 0 && now >= this.k2_off_at {\n        k2.off();\n        this.k2_on = false;\n        this.k2_off_at = -1;\n    }\n\n    let h = hint(this.st, this.fault, this.arm_on, this.latched);\n    if h != this.hint_shown {\n        this.hint_shown = h;\n        paint_footer(h);\n    }\n\n    if now - this.t_paint >= 60 && ((v - this.v_shown).abs() >= 0.5 || (supply - this.s_shown).abs() >= 0.5) {\n        this.v_shown = v;\n        this.s_shown = supply;\n        this.t_paint = now;\n        let e = 0.5 * k.c_f * v * v;\n        paint_line(24, `BANK  ${fmt1(v)} V`, 255, 255, 255);\n        paint_line(40, `E     ${fmt1(e)} J`, 170, 200, 255);\n        paint_bar(v, this.set_v, k.full_v);\n        paint_line(100, `ADC ${mv.to_int()} ARM ${fmt1(supply)}V`, 110, 120, 150);\n    }\n}\n\n// DUMP disarms and latches; BOOT steps the set point on a short press (a 1 s hold clears a fault in on_tick).\nfn on_pin(gpio, high) {\n    if this.st == () { return; }\n    let k = this.k;\n    if gpio == k.dump_pin {\n        this.dump_down = !high;\n        if !high {\n            this.latched = true;\n            this.dump_req = true;\n            log(\"DUMP pressed: disarmed until the ARM switch goes OFF -> ON\");\n        }\n        return;\n    }\n    if gpio != k.boot_pin { return; }\n    if !high {\n        this.boot_down = true;\n        this.boot_long = false;\n        this.t_press = millis();\n        return;\n    }\n    if !this.boot_down { return; }\n    this.boot_down = false;\n    if this.boot_long { return; }\n    this.preset = (this.preset + 1) % k.presets.len();\n    this.set_v = k.presets[this.preset];\n    paint_line(58, `SET   ${fmt1(this.set_v)} V`, 255, 220, 90);\n    this.v_shown = -999.0;\n    log(`set point ${fmt1(this.set_v)} V`);\n}\n"
+    "script": "// CD pulse-arc welder firmware model: bank on GPIO1, ARM switch on GPIO3, push-on/push-off DUMP button on GPIO20.\n// K1 (GPIO19) feeds the charger; K2 (GPIO18) keeps the dump resistor R6 off the bank only while energized.\n\nfn fmt1(x) {\n    let neg = x < 0.0;\n    let t = (x.abs() * 10.0).round().to_int();\n    let s = `${t / 10}.${t % 10}`;\n    if neg { \"-\" + s } else { s }\n}\n\nfn maxf(a, b) { if a > b { a } else { b } }\n\n// Two-point calibration: ADC millivolts -> bank volts, both points read off a meter.\nfn bank_volts(mv, k) {\n    k.v_lo + (mv - k.mv_lo) * (k.v_hi - k.v_lo) / (k.mv_hi - k.mv_lo)\n}\n\nfn state_color(st) {\n    switch st {\n        \"SAFE\" => [40, 60, 140],\n        \"ARMING\" => [150, 110, 0],\n        \"CHARGE\" => [200, 130, 0],\n        \"READY\" => [0, 150, 70],\n        \"HOLD\" => [0, 110, 170],\n        \"DUMPING\" => [130, 40, 150],\n        _ => [200, 0, 0]\n    }\n}\n\nfn hint(st, fault, arm_on, latched) {\n    switch st {\n        \"SAFE\" => {\n            if latched && arm_on { \"ARM off, then on\" } else if arm_on { \"arming...\" } else { \"ARM on; DUMP = volts\" }\n        },\n        \"ARMING\" => \"opening dump\",\n        \"CHARGE\" => \"charging bank...\",\n        \"READY\" => \"touch pen to work\",\n        \"HOLD\" => \"welded - lift pen\",\n        \"DUMPING\" => \"dumping bank...\",\n        \"FAULT\" => {\n            if fault == \"DUMP STALLED\" { \"switch ARM off\" } else { fault }\n        },\n        _ => \"\"\n    }\n}\n\n// States in which the charger may run and K2 holds the dump open.\nfn is_armed_state(st) {\n    st == \"ARMING\" || st == \"CHARGE\" || st == \"READY\" || st == \"HOLD\"\n}\n\nfn paint_header(st) {\n    let c = state_color(st);\n    lcd_rect(0, 0, 128, 18, c[0], c[1], c[2]);\n    lcd_text(4, 5, \"CD WELDER\", 255, 255, 255);\n    lcd_text(124 - st.len * 6, 5, st, 255, 255, 255);\n}\n\nfn paint_footer(text) {\n    lcd_rect(0, 112, 128, 16, 16, 18, 30);\n    lcd_text(4, 115, text, 225, 225, 235);\n}\n\nfn paint_line(y, text, r, g, b) {\n    lcd_rect(0, y - 2, 128, 13, 6, 8, 16);\n    lcd_text(4, y, text, r, g, b);\n}\n\nfn paint_bar(v, set, full) {\n    let w = (v / full * 120.0).to_int();\n    if w < 0 { w = 0; }\n    if w > 120 { w = 120; }\n    lcd_rect(4, 74, 120, 8, 30, 34, 48);\n    if w > 0 {\n        if v >= set - 4.0 { lcd_rect(4, 74, w, 8, 60, 220, 110); } else { lcd_rect(4, 74, w, 8, 240, 160, 40); }\n    }\n    let s = (set / full * 120.0).to_int();\n    lcd_rect(4 + s, 71, 2, 14, 255, 255, 255);\n}\n\nfn on_start() {\n    this.k = #{\n        adc_pin: 1,          // bank sense: R1-R4 tap through R5 (ADC1 ch1)\n        arm_pin: 3,          // ARM switch sense: R7 4.7 k / R8 1 k from S1's output (ADC1 ch3)\n        dump_pin: 20,        // DUMP S2 (push-on/push-off) to GND, internal pull-up: every flip is one press\n        boot_pin: 9,         // on-board BOOT: short press steps the set point, 1 s hold clears a fault (no arming)\n        mv_lo: 0.0,          // calibration point 1: ADC mV ...\n        v_lo: 0.0,           // ... and the meter's bank volts\n        mv_hi: 1986.8,       // calibration point 2 (ideal 2/302 divider at 300 V)\n        v_hi: 300.0,\n        arm_ratio: 5.7,      // supply volts per ADC volt (57/10)\n        arm_on_v: 8.0,       // ARM switch reads ON above this supply ...\n        arm_off_v: 6.0,      // ... and OFF below this\n        presets: [100.0, 150.0, 200.0, 250.0, 290.0],\n        margin_v: 4.0,       // open K1 this far below the set point\n        relay_s: 0.010,      // K1 release time added to the sample interval\n        cutoff_v: 310.0,     // hard cutoff\n        timeout_ms: 30000,   // longest charge\n        weld_drop_v: 20.0,   // a sample-to-sample drop this big is a weld\n        holdoff_ms: 1500,    // K1 stays open after a weld\n        topup_v: 10.0,       // recharge when READY sags this far\n        stuck_ms: 800,       // charging that cannot pass stuck_v: pen on the work or a short\n        stuck_v: 30.0,\n        relay_rise_v: 20.0,  // a rise past this within relay_window_ms with K1 open: RELAY STUCK\n        relay_window_ms: 500,\n        relay_settle_ms: 300, // K1 open this long before the stuck-relay check runs\n        safe_v: 5.0,         // the bank counts as empty below this ...\n        safe_ms: 200,        // ... for this long\n        k2_delay_ms: 20,     // K2 releases this long after K1 opens\n        settle_ms: 60,       // K2 energized this long before K1 may close\n        stall_half_ms: 1000, // a dump must halve the bank within this ...\n        stall_ms: 3000,      // ... and be under stall_v within this\n        stall_v: 30.0,\n        long_ms: 1000,       // BOOT hold that clears a fault\n        c_f: 0.00019,        // bank capacitance\n        boot_ms: 1000,       // ARM readings this soon after boot do not release the latch\n        full_v: 330.0        // bar-graph full scale (cap rating)\n    };\n    this.st = \"SAFE\";\n    this.t_state = millis();\n    this.t_boot = millis();\n    this.preset = 1;\n    this.set_v = this.k.presets[1];\n    this.v = 0.0;\n    this.t_prev = millis();\n    this.rate = 0.0;         // rise rate in V/s: positive slopes, lightly smoothed\n    this.dt_s = 0.0;         // interval between the last two fresh samples\n    this.inc = 0.0;          // last per-sample rise while charging\n    this.step = 0.0;         // typical per-sample rise near the set point\n    this.welds = 0;\n    this.last_j = 0.0;\n    this.fault = \"\";\n    this.arm_on = false;     // ARM switch state after hysteresis\n    this.latched = true;     // boot, DUMP and fault latch: released while ARM reads OFF\n    this.dump_level = true;  // DUMP pin level; open (pulled up) at boot\n    this.preset_req = false; // step the set point on the next tick\n    this.k1_on = false;\n    this.t_k1_off = millis(); // millis K1 last opened\n    this.w_start = millis();  // stuck-relay window start ...\n    this.w_min = 0.0;         // ... and the lowest bank volts in it\n    this.fault_ack = false;  // ARM went ON -> OFF during a fault\n    this.dump_req = false;\n    this.k2_on = false;\n    this.t_k2 = 0;\n    this.k2_off_at = -1;     // millis when K2 is due to release, -1 = none\n    this.dump_v0 = 0.0;\n    this.t_dump = millis();\n    this.t_low = -1;         // millis the bank first read empty, -1 = not empty\n    this.boot_down = false;\n    this.boot_long = false;\n    this.t_press = 0;\n    this.hint_shown = \"\";\n    this.v_shown = -999.0;\n    this.s_shown = -999.0;\n    this.t_paint = 0;\n    k1.off();\n    k2.off();\n    pin(this.k.adc_pin).watch_analog(5);\n    pin(this.k.arm_pin).watch_analog(20);\n    pin(this.k.dump_pin).input_pullup();\n    pin(this.k.boot_pin).input_pullup();\n    lcd_init(6, 7, 14, 15, 21);\n    lcd_clear(6, 8, 16);\n    paint_header(\"SAFE\");\n    paint_line(58, `SET   ${fmt1(this.set_v)} V`, 255, 220, 90);\n    paint_line(90, \"WELDS 0\", 200, 200, 210);\n    this.hint_shown = hint(\"SAFE\", \"\", false, false);\n    paint_footer(this.hint_shown);\n    rgb(8, 12, 30);\n    log(\"K1 and K2 released at boot: bank dumping, disarmed. ARM OFF -> ON arms.\");\n}\n\nfn on_tick(dt_ms) {\n    if this.st == () { return; }\n    let k = this.k;\n    let now = millis();\n    let mv = pin(k.adc_pin).millivolts().to_float();\n    let v = bank_volts(mv, k);\n\n    // ARM switch with hysteresis; reading OFF releases the latch.\n    let supply = pin(k.arm_pin).millivolts().to_float() * k.arm_ratio / 1000.0;\n    let was_on = this.arm_on;\n    if !was_on && supply > k.arm_on_v { this.arm_on = true; }\n    if was_on && supply < k.arm_off_v { this.arm_on = false; }\n    if was_on && !this.arm_on && this.st == \"FAULT\" { this.fault_ack = true; }\n    if this.arm_on { this.fault_ack = false; }\n    if !this.arm_on && now - this.t_boot >= k.boot_ms { this.latched = false; }\n    if this.arm_on != was_on {\n        let word = if this.arm_on { \"ON\" } else { \"OFF\" };\n        log(`ARM switch ${word} (${fmt1(supply)} V)`);\n    }\n\n    // A BOOT short press or a DUMP press with ARM off steps the set point.\n    if this.preset_req {\n        this.preset_req = false;\n        this.preset = (this.preset + 1) % k.presets.len();\n        this.set_v = k.presets[this.preset];\n        paint_line(58, `SET   ${fmt1(this.set_v)} V`, 255, 220, 90);\n        this.v_shown = -999.0;\n        log(`set point ${fmt1(this.set_v)} V`);\n    }\n\n    // BOOT held for long_ms requests a fault clear.\n    let clear = false;\n    if this.boot_down && !this.boot_long && now - this.t_press >= k.long_ms {\n        this.boot_long = true;\n        clear = true;\n    }\n\n    // Fresh samples update the rise rate; a big drop between samples is a weld.\n    let weld = false;\n    if v != this.v {\n        let dt = (now - this.t_prev).to_float() / 1000.0;\n        if this.v - v >= k.weld_drop_v {\n            weld = true;\n            this.last_j = 0.5 * k.c_f * (this.v * this.v - v * v);\n        }\n        if dt > 0.0 {\n            let r = maxf((v - this.v) / dt, 0.0);\n            this.rate = if this.rate > 0.0 { 0.5 * (this.rate + r) } else { r };\n            this.dt_s = dt;\n        }\n        this.inc = maxf(v - this.v, 0.0);\n        if this.st == \"CHARGE\" && v > this.set_v * 0.6 && this.inc > 0.0 { this.step = this.inc; }\n        this.v = v;\n        this.t_prev = now;\n    }\n\n    let st = this.st;\n    let next = st;\n    let age = now - this.t_state;\n    // With K1 open past its release, a bank rise past relay_rise_v within one window means K1 is stuck.\n    let stuck = false;\n    if this.k1_on || now - this.t_k1_off < k.relay_settle_ms || now - this.w_start >= k.relay_window_ms {\n        this.w_start = now;\n        this.w_min = v;\n    } else {\n        if v < this.w_min { this.w_min = v; }\n        stuck = v - this.w_min > k.relay_rise_v;\n    }\n    let armed = this.arm_on && !this.latched;\n    if v > k.cutoff_v && st != \"FAULT\" {\n        next = \"FAULT\";\n        this.fault = \"OVER 310 V\";\n    } else if stuck && st != \"FAULT\" && st != \"CHARGE\" {\n        next = \"FAULT\";\n        this.fault = \"RELAY STUCK\";\n    } else if st == \"FAULT\" {\n        if (this.fault_ack || clear) && v < k.cutoff_v {\n            next = if v >= k.safe_v { \"DUMPING\" } else { \"SAFE\" };\n            this.fault_ack = false;\n            this.latched = true;\n            log(\"fault cleared\");\n        }\n    } else if is_armed_state(st) && (this.dump_req || !armed) {\n        next = \"DUMPING\";\n    } else {\n        switch st {\n            \"SAFE\" => {\n                if v >= k.safe_v {\n                    next = \"DUMPING\";\n                } else if armed {\n                    next = \"ARMING\";\n                }\n            },\n            \"DUMPING\" => {\n                let t = now - this.t_dump;\n                if v < k.safe_v {\n                    if this.t_low < 0 { this.t_low = now; }\n                    if now - this.t_low >= k.safe_ms { next = \"SAFE\"; }\n                } else {\n                    this.t_low = -1;\n                    if (t >= k.stall_half_ms && v > this.dump_v0 * 0.5) || (t >= k.stall_ms && v > k.stall_v) {\n                        next = \"FAULT\";\n                        this.fault = \"DUMP STALLED\";\n                    }\n                }\n            },\n            \"ARMING\" => {\n                if v >= k.safe_v {\n                    next = \"DUMPING\";\n                } else if this.k2_on && now - this.t_k2 >= k.settle_ms {\n                    next = \"CHARGE\";\n                }\n            },\n            \"CHARGE\" => {\n                // Bank volts after the next sample interval plus K1's release time.\n                let predicted = v + this.rate * (k.relay_s + this.dt_s);\n                if weld {\n                    next = \"HOLD\";\n                } else if predicted >= this.set_v - k.margin_v {\n                    next = \"READY\";\n                } else if age > k.timeout_ms {\n                    next = \"FAULT\";\n                    this.fault = \"CHARGE TIMEOUT\";\n                } else if age > k.stuck_ms && v < k.stuck_v {\n                    next = \"FAULT\";\n                    this.fault = \"NO RISE - SHORT?\";\n                }\n            },\n            \"READY\" => {\n                if weld {\n                    next = \"HOLD\";\n                } else if v < this.set_v - maxf(k.topup_v, this.step) {\n                    // Top up only once the bank has sagged by at least one charge step.\n                    next = \"CHARGE\";\n                }\n            },\n            \"HOLD\" => {\n                if age >= k.holdoff_ms { next = \"CHARGE\"; }\n            },\n            _ => {}\n        }\n    }\n    this.dump_req = false;\n\n    if next != st {\n        this.st = next;\n        this.t_state = now;\n        if this.k1_on && next != \"CHARGE\" {\n            this.k1_on = false;\n            this.t_k1_off = now;\n        }\n        switch next {\n            \"ARMING\" => {\n                k2.on();\n                this.k2_on = true;\n                this.t_k2 = now;\n                this.k2_off_at = -1;\n            },\n            \"CHARGE\" => {\n                // K1 closes only once K2 has held the dump open for settle_ms.\n                if this.k2_on && now - this.t_k2 >= k.settle_ms { k1.on(); this.k1_on = true; } else { k1.off(); }\n                this.rate = 0.0;\n            },\n            \"DUMPING\" => {\n                k1.off();\n                if this.k2_on { this.k2_off_at = now + k.k2_delay_ms; }\n                this.dump_v0 = v;\n                this.t_dump = now;\n                this.t_low = -1;\n            },\n            \"FAULT\" => {\n                k1.off();\n                if this.k2_on { this.k2_off_at = now + k.k2_delay_ms; }\n            },\n            _ => { k1.off(); }\n        }\n        let c = state_color(next);\n        rgb(c[0] / 5, c[1] / 5, c[2] / 5);\n        paint_header(next);\n        if next == \"HOLD\" && weld {\n            this.welds += 1;\n            paint_line(90, `WELDS ${this.welds}  ${fmt1(this.last_j)} J`, 200, 200, 210);\n            log(`weld #${this.welds}: ${fmt1(this.last_j)} J from the bank`);\n        }\n        if next == \"FAULT\" {\n            paint_line(90, this.fault, 255, 90, 90);\n            log(`FAULT: ${this.fault} - K1 open, K2 released`);\n        } else if st == \"FAULT\" {\n            paint_line(90, `WELDS ${this.welds}`, 200, 200, 210);\n            this.fault = \"\";\n        }\n        log(`${st} -> ${next} at ${fmt1(v)} V`);\n    }\n\n    // K2 releases k2_delay_ms after K1 opened.\n    if this.k2_off_at >= 0 && now >= this.k2_off_at {\n        k2.off();\n        this.k2_on = false;\n        this.k2_off_at = -1;\n    }\n\n    let h = hint(this.st, this.fault, this.arm_on, this.latched);\n    if h != this.hint_shown {\n        this.hint_shown = h;\n        paint_footer(h);\n    }\n\n    if now - this.t_paint >= 60 && ((v - this.v_shown).abs() >= 0.5 || (supply - this.s_shown).abs() >= 0.5) {\n        this.v_shown = v;\n        this.s_shown = supply;\n        this.t_paint = now;\n        let e = 0.5 * k.c_f * v * v;\n        paint_line(24, `BANK  ${fmt1(v)} V`, 255, 255, 255);\n        paint_line(40, `E     ${fmt1(e)} J`, 170, 200, 255);\n        paint_bar(v, this.set_v, k.full_v);\n        paint_line(100, `ADC ${mv.to_int()} ARM ${fmt1(supply)}V`, 110, 120, 150);\n    }\n}\n\n// DUMP flips: with ARM on a press disarms and latches, with ARM off it steps the set point. BOOT short press steps it too.\nfn on_pin(gpio, high) {\n    if this.st == () { return; }\n    let k = this.k;\n    if gpio == k.dump_pin {\n        if high == this.dump_level { return; }\n        this.dump_level = high;\n        if this.arm_on {\n            this.latched = true;\n            this.dump_req = true;\n            log(\"DUMP pressed: disarmed until the ARM switch goes OFF -> ON\");\n        } else {\n            this.preset_req = true;\n        }\n        return;\n    }\n    if gpio != k.boot_pin { return; }\n    if !high {\n        this.boot_down = true;\n        this.boot_long = false;\n        this.t_press = millis();\n        return;\n    }\n    if !this.boot_down { return; }\n    this.boot_down = false;\n    if this.boot_long { return; }\n    this.preset_req = true;\n}\n"
    },
    "15": {
     "id": 15,
@@ -234,7 +234,7 @@
    },
    "16": {
     "id": 16,
-    "def_id": "resistor-47k",
+    "def_id": "resistor-4k7",
     "pos": [
      62.0,
      -100.0
@@ -248,7 +248,7 @@
    },
    "17": {
     "id": 17,
-    "def_id": "resistor-10k",
+    "def_id": "resistor-1k",
     "pos": [
      72.0,
      -105.08
@@ -262,7 +262,7 @@
    },
    "18": {
     "id": 18,
-    "def_id": "push-button",
+    "def_id": "toggle-switch",
     "pos": [
      40.0,
      -16.51
@@ -271,8 +271,8 @@
     "label": "S2",
     "props": {},
     "state": {
-     "kind": "button",
-     "pressed": false
+     "kind": "toggle",
+     "on": false
     }
    },
    "19": {
@@ -383,7 +383,8 @@
       -13.0,
       -116.0
      ]
-    ]
+    ],
+    "spec": ""
    },
    "3": {
     "id": 3,
@@ -415,7 +416,8 @@
       -37.0,
       -124.0
      ]
-    ]
+    ],
+    "spec": ""
    },
    "4": {
     "id": 4,
@@ -434,7 +436,8 @@
      40,
      44
     ],
-    "waypoints": []
+    "waypoints": [],
+    "spec": ""
    },
    "5": {
     "id": 5,
@@ -446,23 +449,15 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "J5"
+     "hole": "A15"
     },
     "color": [
      220,
      60,
      150
     ],
-    "waypoints": [
-     [
-      22.46,
-      -49.0
-     ],
-     [
-      83.97,
-      -49.0
-     ]
-    ]
+    "waypoints": [],
+    "spec": "Red, 22 AWG; ESP32 board A15 (5 V) to K1 DC+"
    },
    "6": {
     "id": 6,
@@ -474,27 +469,15 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "I6"
+     "hole": "A14"
     },
     "color": [
      40,
      40,
      44
     ],
-    "waypoints": [
-     [
-      25.0,
-      -51.0
-     ],
-     [
-      91.5,
-      -51.0
-     ],
-     [
-      91.5,
-      -26.67
-     ]
-    ]
+    "waypoints": [],
+    "spec": "Black, 22 AWG; ESP32 board A14 (GND) to K1 DC-"
    },
    "7": {
     "id": 7,
@@ -506,27 +489,15 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "A11"
+     "hole": "J9"
     },
     "color": [
      235,
      235,
      235
     ],
-    "waypoints": [
-     [
-      27.54,
-      -59.0
-     ],
-     [
-      46.5,
-      -59.0
-     ],
-     [
-      46.5,
-      -13.97
-     ]
-    ]
+    "waypoints": [],
+    "spec": "22 AWG; ESP32 board J9 (GPIO19) to K1 IN; high = charger fed"
    },
    "8": {
     "id": 8,
@@ -587,7 +558,8 @@
      150,
      150
     ],
-    "waypoints": []
+    "waypoints": [],
+    "spec": ""
    },
    "11": {
     "id": 11,
@@ -642,7 +614,7 @@
     ],
     "waypoints": [],
     "label": "R7-LEAD",
-    "spec": "R7 47 k lead soldered to S1's output lug"
+    "spec": "R7 4.7 k lead soldered to S1's output lug"
    },
    "13": {
     "id": 13,
@@ -674,26 +646,17 @@
     },
     "b": {
      "at": "terminal",
-     "comp": 1,
-     "terminal": "neg"
+     "comp": 18,
+     "terminal": "b"
     },
     "color": [
      40,
      40,
      44
     ],
-    "waypoints": [
-     [
-      130.0,
-      -105.08
-     ],
-     [
-      130.0,
-      -86.0
-     ]
-    ],
+    "waypoints": [],
     "label": "R8-GND",
-    "spec": "R8 10 k lead to PS1 - (12 V return) at the input"
+    "spec": "R8 1 k lead soldered to the DUMP button's ground lug"
    },
    "15": {
     "id": 15,
@@ -705,29 +668,16 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "J11"
+     "hole": "A9"
     },
     "color": [
      60,
      170,
      80
     ],
-    "waypoints": [
-     [
-      66.92,
-      -112.0
-     ],
-     [
-      136.0,
-      -112.0
-     ],
-     [
-      136.0,
-      -13.97
-     ]
-    ],
+    "waypoints": [],
     "label": "ARM",
-    "spec": "ARM sense wire, 24-26 AWG; R7/R8 junction to GPIO3 (ADC1 ch3): 12 V reads 2.11 V (ESP32 board J11)"
+    "spec": "ARM sense wire (green), 22 AWG; R7/R8 junction to GPIO3 (ADC1 ch3): 12 V reads 2.11 V (ESP32 board A9)"
    },
    "16": {
     "id": 16,
@@ -739,7 +689,7 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "A10"
+     "hole": "J10"
     },
     "color": [
      175,
@@ -748,7 +698,7 @@
     ],
     "waypoints": [],
     "label": "DUMP",
-    "spec": "24-26 AWG; GPIO20 (internal pull-up) to the DUMP button S2 (ESP32 board A10)"
+    "spec": "22 AWG (white); GPIO20 (internal pull-up) to the DUMP button S2 (ESP32 board J10)"
    },
    "17": {
     "id": 17,
@@ -760,33 +710,16 @@
     "b": {
      "at": "hole",
      "bb": 1,
-     "hole": "-A14"
+     "hole": "-A27"
     },
     "color": [
      40,
      40,
      44
     ],
-    "waypoints": [
-     [
-      34.0,
-      -16.51
-     ],
-     [
-      34.0,
-      -47.0
-     ],
-     [
-      -96.0,
-      -47.0
-     ],
-     [
-      -96.0,
-      -3.81
-     ]
-    ],
+    "waypoints": [],
     "label": "DUMP-GND",
-    "spec": "24-26 AWG; DUMP button S2 to GND (HV board -A14)"
+    "spec": "Black, 22 AWG; DUMP button ground lug to GND (HV board - rail, row 27)"
    },
    "18": {
     "id": 18,
@@ -798,33 +731,16 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "A12"
+     "hole": "J8"
     },
     "color": [
      70,
      200,
      220
     ],
-    "waypoints": [
-     [
-      -86.0,
-      45.34
-     ],
-     [
-      -86.0,
-      96.0
-     ],
-     [
-      42.0,
-      96.0
-     ],
-     [
-      42.0,
-      -11.43
-     ]
-    ],
+    "waypoints": [],
     "label": "K2-IN",
-    "spec": "24-26 AWG; GPIO18 to K2 IN; high = K2 energized = dump open (ESP32 board A12)"
+    "spec": "22 AWG; GPIO18 to K2 IN; high = K2 energized = dump open (ESP32 board J8)"
    },
    "19": {
     "id": 19,
@@ -836,33 +752,16 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "I5"
+     "hole": "B15"
     },
     "color": [
      220,
      60,
      150
     ],
-    "waypoints": [
-     [
-      -92.0,
-      40.26
-     ],
-     [
-      -92.0,
-      100.0
-     ],
-     [
-      116.0,
-      100.0
-     ],
-     [
-      116.0,
-      -29.21
-     ]
-    ],
+    "waypoints": [],
     "label": "K2-VCC",
-    "spec": "24-26 AWG; 5 V to K2 VCC (~70 mA coil) (ESP32 board I5)"
+    "spec": "Red, 22 AWG; 5 V to K2 DC+ (~70 mA coil) (ESP32 board B15)"
    },
    "20": {
     "id": 20,
@@ -874,25 +773,16 @@
     "b": {
      "at": "hole",
      "bb": 1,
-     "hole": "-A13"
+     "hole": "-A11"
     },
     "color": [
      40,
      40,
      44
     ],
-    "waypoints": [
-     [
-      -88.0,
-      42.8
-     ],
-     [
-      -88.0,
-      -6.35
-     ]
-    ],
+    "waypoints": [],
     "label": "K2-GND",
-    "spec": "24-26 AWG; K2 GND to GND (HV board -A13)"
+    "spec": "22 AWG; K2 DC- to GND (HV board - rail, row 11)"
    },
    "21": {
     "id": 21,
@@ -904,25 +794,16 @@
     "b": {
      "at": "hole",
      "bb": 1,
-     "hole": "+A27"
+     "hole": "+A4"
     },
     "color": [
      210,
      40,
      40
     ],
-    "waypoints": [
-     [
-      -29.0,
-      42.8
-     ],
-     [
-      -29.0,
-      29.21
-     ]
-    ],
+    "waypoints": [],
     "label": "K2-COM",
-    "spec": "20-22 AWG, insulation >=300 V; bank + to K2 COM (HV board +A27)"
+    "spec": "Red, 20 AWG, insulation >=300 V; bank + to K2 COM (HV board + rail, row 4)"
    },
    "22": {
     "id": 22,
@@ -960,25 +841,16 @@
     "b": {
      "at": "hole",
      "bb": 1,
-     "hole": "-A27"
+     "hole": "-A9"
     },
     "color": [
      40,
      40,
      44
     ],
-    "waypoints": [
-     [
-      -29.5,
-      69.0
-     ],
-     [
-      -20.83,
-      69.0
-     ]
-    ],
+    "waypoints": [],
     "label": "R6-RTN",
-    "spec": "20-22 AWG, insulation >=300 V; R6 to bank -; 0.3 A / 90 W peak, 8.5 J per dump from 300 V (HV board -A27)"
+    "spec": "20 AWG, insulation >=300 V; R6 to bank -; 0.3 A / 90 W peak, 8.5 J per dump from 300 V (HV board - rail, row 9)"
    },
    "24": {
     "id": 24,
@@ -1113,7 +985,7 @@
     "a": {
      "at": "hole",
      "bb": 1,
-     "hole": "+A11"
+     "hole": "+A5"
     },
     "b": {
      "at": "hole",
@@ -1127,7 +999,7 @@
     ],
     "waypoints": [],
     "label": "BRN",
-    "spec": "Jumper, insulation >=300 V; + rail (row 11) to the R1 strip"
+    "spec": "Jumper, insulation >=300 V; + rail (row 5) to the R1 strip (A4)"
    },
    "29": {
     "id": 29,
@@ -1244,7 +1116,7 @@
     "b": {
      "at": "hole",
      "bb": 1,
-     "hole": "+A1"
+     "hole": "+A26"
     },
     "color": [
      220,
@@ -1253,7 +1125,7 @@
     ],
     "waypoints": [],
     "label": "W3",
-    "spec": "20-22 AWG, insulation >=300 V; U1 OUT+ to the + rail"
+    "spec": "20 AWG, insulation >=300 V; U1 OUT+ to the + rail (row 26)"
    },
    "35": {
     "id": 35,
@@ -1265,7 +1137,7 @@
     "b": {
      "at": "hole",
      "bb": 1,
-     "hole": "-A1"
+     "hole": "-A28"
     },
     "color": [
      70,
@@ -1274,7 +1146,7 @@
     ],
     "waypoints": [],
     "label": "W4",
-    "spec": "20-22 AWG, insulation >=300 V; U1 OUT- to the - rail"
+    "spec": "20 AWG, insulation >=300 V; U1 OUT- to the - rail (row 28)"
    },
    "36": {
     "id": 36,
@@ -1286,33 +1158,16 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "J15"
+     "hole": "A3"
     },
     "color": [
      60,
      170,
      90
     ],
-    "waypoints": [
-     [
-      36.0,
-      1.27
-     ],
-     [
-      36.0,
-      9.5
-     ],
-     [
-      94.0,
-      9.5
-     ],
-     [
-      94.0,
-      -3.81
-     ]
-    ],
+    "waypoints": [],
     "label": "TAP",
-    "spec": "Tap wire: HV board C16 to ESP32 board J15"
+    "spec": "Tap wire (yellow): HV board C16 to ESP32 board A3; R5 10 k carries it on to GPIO1"
    },
    "37": {
     "id": 37,
@@ -1324,25 +1179,16 @@
     "b": {
      "at": "hole",
      "bb": 2,
-     "hole": "J6"
+     "hole": "B14"
     },
     "color": [
      70,
      120,
      230
     ],
-    "waypoints": [
-     [
-      98.0,
-      11.43
-     ],
-     [
-      98.0,
-      -25.4
-     ]
-    ],
+    "waypoints": [],
     "label": "GND",
-    "spec": "Ground wire: HV board C20 to ESP32 board J6 (GND row)"
+    "spec": "Ground wire: HV board C20 to ESP32 board B14 (GND row)"
    }
   },
   "next_comp": 23,
@@ -1425,9 +1271,9 @@
    }
   },
   "schematic": {
-   "title": "CD pulse-arc welder - ElectroCookie build (HV board + ESP32 board)",
-   "revision": "B",
-   "date": "2026-11-25",
+   "title": "CD pulse-arc welder - ElectroCookie build as wired (HV board + ESP32 board)",
+   "revision": "C",
+   "date": "2026-12-01",
    "board_ref": "U2",
    "paper": "A3",
    "board_at": [
@@ -1546,7 +1392,7 @@
     "GPIO3": "ARM sense (ADC1 ch3)",
     "GPIO18": "K2 dump relay",
     "GPIO19": "K1 charge relay",
-    "GPIO20": "DUMP button"
+    "GPIO20": "DUMP button (push-on/push-off)"
    },
    "exclude": [
     "fw"
@@ -1556,15 +1402,15 @@
      "title": "Firmware behaviour (modelled in WireLab)",
      "lines": [
       "1. Boot: K1 and K2 released (K2 released = bank dumping through R6); disarmed until S1 reads OFF (from 1 s after boot), then ON.",
-      "2. ARM switch S1 read on GPIO3 through R7/R8 (12 V -> 2.11 V): ON above 8 V, OFF below 6 V.",
-      "3. Arming (S1 ON, no latch, DUMP not held, no fault): wait until the bank is < 5 V, energize K2, wait 60 ms, close K1 (CHARGE).",
-      "4. Open K1 once V + rise rate x (10 ms relay release + sample interval) reaches set point - 3 V; the rate is the positive slope, lightly smoothed (READY).",
+      "2. ARM switch S1 read on GPIO3 through R7 4.7 k / R8 1 k (12 V -> 2.11 V): ON above 8 V, OFF below 6 V.",
+      "3. Arming (S1 ON, no latch, no fault): wait until the bank is < 5 V, energize K2, wait 60 ms, close K1 (CHARGE).",
+      "4. Open K1 once V + rise rate x (10 ms relay release + sample interval) reaches set point - 4 V; the rate is the positive slope, lightly smoothed (READY).",
       "5. Disarm (S1 OFF, DUMP, any FAULT): K1 off at once, K2 released 20 ms later; DUMPING until < 5 V for 200 ms, then SAFE.",
-      "6. A DUMP press latches: disarmed until S1 reads OFF and then ON; nothing arms while DUMP is held.",
+      "6. S2 is push-on/push-off: every flip is one press. With S1 ON a press disarms and latches until S1 reads OFF and then ON; with S1 OFF it steps the set point.",
       "7. Dump stalled (not halved in 1 s, or > 30 V after 3 s): FAULT DUMP STALLED, \"switch ARM off\".",
-      "8. Hard cutoff above 310 V; 30 s charge timeout; no rise past 30 V within 0.8 s (pen on work / short): FAULT.",
-      "9. Faults clear when S1 goes ON -> OFF (once the bank is < 310 V) or on a 1 s BOOT hold; arming again needs S1 OFF -> ON. A short BOOT press cycles 120/180/240/280 V.",
-      "READY keeps K1 open; a >= 20 V drop between samples counts as a weld -> HOLD 1.5 s -> recharge.",
+      "8. Hard cutoff above 310 V; 30 s charge timeout; no rise past 30 V within 0.8 s (pen on work / short); a rise over 20 V within 0.5 s while K1 has been open 0.3 s (RELAY STUCK): FAULT.",
+      "9. Faults clear when S1 goes ON -> OFF (once the bank is < 310 V) or on a 1 s BOOT hold; arming again needs S1 OFF -> ON. A DUMP press with S1 OFF, or a short BOOT press, steps 100/150/200/250/290 V (starts at 150 V; the firmware also restores the last one from flash).",
+      "READY keeps K1 open, tops up 10 V under the set point; a >= 20 V drop between samples counts as a weld -> HOLD 1.5 s -> recharge.",
       "LCD: state bar, bank volts, stored joules, set point, bar graph, weld count, raw ADC mV and ARM supply volts."
      ],
      "at": [
@@ -1580,7 +1426,8 @@
       "K2, R8, R9, R10 and the DUMP button return to that same node.",
       "PS1 must be floating. Never connect U2's USB to a PC while the bank is energized.",
       "DCEN: pen (electrode) on -, work clamp on +.",
-      "Weld leads W1/W2 (12 AWG silicone, 600 V) solder straight to cap legs of opposite caps, never through board copper. Keep them short and twisted."
+      "Weld leads W1/W2 (12 AWG silicone, 600 V) solder straight to cap legs of opposite caps, never through board copper. Keep them short and twisted.",
+      "As built: the HV board is mounted solder side up, so its printed column letters read mirrored (C reads as H); hole names here are the board's own. The ESP32 module sits in rows 7-15 of columns C/H, USB-C at row 15."
      ],
      "at": [
       12.7,
@@ -1618,8 +1465,8 @@
       "- Confirm with a meter that U1's VIN- and VOUT- are internally common (the drawing ties both to GND, as the netlist does).",
       "- Where S1, S2, K2 and R6 mount in the case, and the 12 V wire gauge through S1 (PS1 -> S1 -> K1 -> U1 carries ~3 A while charging).",
       "- K1 and K2 modules: 51 x 26 x 19 mm with a 3.1 mm hole in each corner; measure the hole centre spacing before drilling the case.",
-      "- Set-point input: not specified. The model cycles presets 120/180/240/280 V with a short BOOT press.",
-      "- Firmware margin, top-up and hold-off values are sim defaults (3 V, 8 V, 1.5 s), not requirements.",
+      "- Set-point input: a DUMP press with S1 OFF or a short BOOT press steps 100/150/200/250/290 V.",
+      "- Margin, top-up and hold-off follow the firmware's config.rs (4 V, 10 V, 1.5 s).",
       "- Which cap takes the pen and which the clamp: the handoff only says opposite caps. Drawn: pen on C2 -, clamp on C1 +.",
       "- Photoflash ESR, contact resistance and arc voltage are assumed model values; the simulated peak current scales with them."
      ],
@@ -1650,14 +1497,14 @@
     "Confirm with a meter that U1's VIN- and VOUT- are internally common (the drawing ties both to GND, as the netlist does).",
     "Where S1, S2, K2 and R6 mount in the case, and the 12 V wire gauge through S1 (PS1 -> S1 -> K1 -> U1 carries ~3 A while charging).",
     "K1 and K2 modules: 51 x 26 x 19 mm with a 3.1 mm hole in each corner; measure the hole centre spacing before drilling the case.",
-    "Set-point input: not specified. The model cycles presets 120/180/240/280 V with a short BOOT press.",
-    "Firmware margin, top-up and hold-off values are sim defaults (3 V, 8 V, 1.5 s), not requirements.",
+    "Set-point input: a DUMP press with S1 OFF or a short BOOT press steps 100/150/200/250/290 V.",
+    "Margin, top-up and hold-off follow the firmware's config.rs (4 V, 10 V, 1.5 s).",
     "Which cap takes the pen and which the clamp: the handoff only says opposite caps. Drawn: pen on C2 -, clamp on C1 +.",
     "Photoflash ESR, contact resistance and arc voltage are assumed model values; the simulated peak current scales with them."
    ]
   },
-  "board_rotation": 180,
-  "display_rotation": 180,
+  "board_rotation": 0,
+  "display_rotation": 0,
   "breadboards": {
    "1": {
     "id": 1,

@@ -176,7 +176,7 @@ mod tests {
             },
         ];
         let img = rasterize(&ops);
-        let at = |x: usize, y: usize| img.pixels[y * SIDE + x];
+        let at = |x: usize, y: usize| img.pixels()[y * SIDE + x];
         assert_eq!(at(0, 0), Color32::from_rgb(0, 0, 255));
         assert_eq!(at(10, 20), Color32::from_rgb(255, 0, 0));
         assert_eq!(at(13, 21), Color32::from_rgb(255, 0, 0));
